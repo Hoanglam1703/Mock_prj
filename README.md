@@ -1,171 +1,150 @@
-# Mock Project: Hiển thị Python 3.9 Version qua C App tích hợp trong OpenWRT
+# Báo Cáo Kỹ Thuật - Mock Project: Display Python 3.9 Version via C App trên OpenWRT
 
-## Thông tin dự án
+## 1. Tổng quan
 
-| Trường | Nội dung |
-|---|---|
-| Tên dự án | Display Python 3.9 Version via C App Integrated in OpenWRT |
-| Môi trường | Docker (Multi-stage Build) + OpenWRT rootfs x86_64 |
-| Ngôn ngữ | C |
-| Công cụ | GCC, Make, Docker, Git |
+Dự án xây dựng một ứng dụng C đơn giản có chức năng kiểm tra và ghi log phiên bản Python 3.9 trên hệ thống. Toàn bộ quá trình biên dịch, đóng gói và kiểm thử được thực hiện bên trong môi trường Docker, mô phỏng quy trình phát triển thực tế cho hệ điều hành nhúng OpenWRT chạy trên Raspberry Pi 4B.
 
 ---
 
-## Mục tiêu
-
-- Luyện tập sử dụng Docker để build và chạy ứng dụng trong môi trường cô lập
-- Sử dụng Git để quản lý phiên bản, branch và tag
-- Mô phỏng quy trình phát triển userspace utility cho hệ thống nhúng OpenWRT
-
----
-
-## Cấu trúc thư mục
+## 2. Cấu trúc thư mục
 
 ```
 python-version-checker/
-├── Dockerfile                # Multi-stage build: builder, compile, test
-├── Makefile                  # Quản lý toàn bộ flow: build/package/run/clean
+├── Dockerfile                # Multi-stage build gồm 3 tầng: builder, compile, test
+├── Makefile                  # Điều phối toàn bộ flow: build/package/run/clean
 ├── README.md
 └── check_python/
-    ├── Makefile              # OpenWRT package definition (.ipk)
+    ├── Makefile              # Định nghĩa package OpenWRT (.ipk)
     └── src/
         ├── check_python.c    # Mã nguồn C chính
-        └── Makefile          # Makefile biên dịch C
+        └── Makefile          # Makefile biên dịch nội bộ
 ```
 
 ---
 
-## Mô tả chi tiết các thành phần
+## 3. Ứng dụng C - `check_python.c`
 
-### 1. Ứng dụng C (`check_python.c`)
+### Logic hoạt động
 
-Ứng dụng thực hiện logic sau:
+Ứng dụng thực hiện theo flow sau:
 
-- Dùng `system()` để kiểm tra `python3.9` có tồn tại trong hệ thống không
-- Nếu có: dùng `popen()` để lấy output của lệnh `python3.9 --version`
-  - In ra terminal: `Detected Python Version: Python 3.9.x`
-  - Ghi log vào file `/tmp/python_ver.log`
-- Nếu không có: in ra `Error: Python 3.9 not found` và thoát với exit code 1
+```
+Chạy app
+    │
+    ├─ Gọi system("which python3.9") để kiểm tra python3.9 có tồn tại không
+    │
+    ├─ Nếu KHÔNG có:
+    │       In ra terminal : "Error: Python 3.9 not found"
+    │       Ghi vào log    : /tmp/python_ver.log
+    │       Exit code      : 1
+    │
+    └─ Nếu CÓ:
+            Gọi popen("python3.9 --version") để lấy version string
+            In ra terminal : "Detected Python Version: Python 3.9.x"
+            Ghi vào log    : /tmp/python_ver.log
+            Exit code      : 0
+```
 
-### 2. Docker Multi-stage Build (`Dockerfile`)
+### Lý do dùng `system()` và `popen()`
 
-Dockerfile được chia làm 3 tầng độc lập:
-
-**Tầng 1 - builder (ubuntu:22.04):**
-- Cài gcc, make để biên dịch
-- Compile `check_python.c` thành static binary (flag `-static`) để tương thích với musl libc của OpenWRT
-- Đóng gói binary thành file `.ipk` theo chuẩn OpenWRT
-
-**Tầng 2 - compile (ubuntu:22.04):**
-- Copy binary từ tầng builder ra ngoài
-- Dùng cho lệnh `make build` để lấy binary về máy host
-
-**Tầng 3 - test (openwrt/rootfs:x86_64):**
-- Dùng OpenWRT rootfs x86_64 chính thức làm môi trường giả lập
-- Copy binary vào `/usr/bin/check_python`
-- Tạo script giả lập `python3.9` để test
-- Chạy app và verify output
-
-Lý do dùng `-static`: OpenWRT rootfs dùng musl libc, trong khi Ubuntu dùng glibc. Binary compile bình thường sẽ không chạy được trong OpenWRT container. Compile static giúp binary tự chứa mọi dependency, chạy được trên cả hai môi trường.
-
-### 3. Hệ thống Build (`Makefile`)
-
-| Lệnh | Chức năng |
-|---|---|
-| `make build` | Compile binary và lưu vào `./bin_out/check_python` |
-| `make package` | Tạo file `.ipk` và lưu vào `./bin_out/base/` |
-| `make run` | Build toàn bộ và chạy app trong OpenWRT container |
-| `make clean` | Xóa toàn bộ output và Docker images |
-
-### 4. OpenWRT Package (`check_python/Makefile`)
-
-Định nghĩa cấu trúc package theo chuẩn OpenWRT:
-- Tên package: `check_python`
-- Version: `1.0.0-1`
-- Binary được cài vào `/usr/bin/` sau khi install
+- `system()` được dùng để kiểm tra sự tồn tại của python3.9 thông qua exit code. Nếu lệnh `which python3.9` trả về 0 tức là tìm thấy, khác 0 là không có.
+- `popen()` được dùng để đọc output của lệnh `python3.9 --version` vì nó cho phép capture stdout của một process con dưới dạng file stream, phù hợp để lấy version string.
 
 ---
 
-## Hướng dẫn chạy
+## 4. Docker Multi-stage Build
 
-### Yêu cầu
+### Tại sao dùng Multi-stage?
 
-- Linux (Ubuntu 20.04 trở lên)
-- Docker đã được cài và đang chạy
-- Git
+Multi-stage build cho phép tách biệt 3 công việc độc lập trong một Dockerfile duy nhất: biên dịch, đóng gói và kiểm thử. Image cuối cùng chỉ chứa những gì cần thiết, không mang theo toàn bộ build tools.
 
-### Các bước thực hiện
+### Chi tiết từng tầng
 
-Clone repo về:
-```bash
-git clone https://github.com/username/python-version-checker.git
-cd python-version-checker
-git checkout feature/python-version-check
-```
+**Tầng 1 - `builder` (ubuntu:22.04):**
 
-Compile và lấy binary:
-```bash
-make build
-# Binary tại: ./bin_out/check_python
-```
+Tầng này có nhiệm vụ biên dịch mã nguồn C và đóng gói thành file `.ipk`.
 
-Tạo file .ipk:
-```bash
-make package
-# IPK tại: ./bin_out/base/check_python_1.0.0-1_x86_64.ipk
-```
+Điểm kỹ thuật quan trọng: binary được compile với flag `-static`. Lý do là OpenWRT rootfs sử dụng **musl libc** trong khi Ubuntu sử dụng **glibc**. Nếu compile bình thường, binary sẽ link động với glibc và không chạy được trong môi trường OpenWRT. Compile static giúp binary tự chứa toàn bộ dependency, chạy được trên mọi môi trường Linux không phụ thuộc libc.
 
-Chạy thử trong môi trường OpenWRT giả lập:
-```bash
-make run
-```
+Sau khi có binary, tầng này đóng gói thành file `.ipk` theo đúng chuẩn format của OpenWRT (gồm `debian-binary`, `control.tar.gz`, `data.tar.gz`).
 
-Dọn dẹp:
-```bash
-make clean
-```
+**Tầng 2 - `compile` (ubuntu:22.04):**
+
+Tầng này đơn giản chỉ copy binary từ tầng builder ra. Mục đích là để lệnh `make build` có thể mount volume và lấy binary về máy host mà không cần build lại toàn bộ.
+
+**Tầng 3 - `test` (openwrt/rootfs:x86_64):**
+
+Tầng này dùng image OpenWRT rootfs chính thức làm môi trường giả lập. Binary được copy vào `/usr/bin/check_python` đúng như khi cài một package thật trên OpenWRT. Một script shell giả lập `python3.9` được tạo ra để app có thể detect và lấy version.
+
+Kết quả chạy trong tầng này xác nhận binary hoạt động đúng trong môi trường OpenWRT thật.
+
+### Vấn đề gặp phải với `openwrt/sdk`
+
+Ban đầu dự án được thiết kế để dùng `openwrt/sdk` làm base image cho tầng builder nhằm dùng cross-compiler chính thức của OpenWRT. Tuy nhiên sau khi kiểm tra thực tế, tất cả các tag của `openwrt/sdk` trên Docker Hub hiện tại đều chỉ là môi trường nền, cần phải chạy script `setup.sh` bên trong để tải SDK thật về từ internet (~500MB). Điều này khiến quá trình build phụ thuộc hoàn toàn vào kết nối mạng và thời gian tải rất lâu.
+
+Do đó tầng builder được chuyển sang dùng `ubuntu:22.04` + `gcc` với flag `-static` để đảm bảo tính ổn định. Tầng test vẫn giữ nguyên `openwrt/rootfs:x86_64` chính thức để đảm bảo kiểm thử trong môi trường OpenWRT thật.
 
 ---
 
-## Kết quả
+## 5. Hệ thống Build - Makefile
 
-Khi chạy `make run`, output hiển thị trong môi trường OpenWRT rootfs:
+Root Makefile điều phối toàn bộ flow của dự án thông qua 4 targets:
+
+`make build`: Build Docker image tầng compile, sau đó mount volume để copy binary ra thư mục `./bin_out/` trên máy host.
+
+`make package`: Build Docker image tầng builder, mount volume để copy file `.ipk` ra thư mục `./bin_out/base/` trên máy host.
+
+`make run`: Build Docker image tầng test và chạy container. Đây là bước kiểm thử toàn bộ, xác nhận app hoạt động đúng trong môi trường OpenWRT.
+
+`make clean`: Xóa toàn bộ thư mục output và các Docker image đã build.
+
+---
+
+## 6. OpenWRT Package - `check_python/Makefile`
+
+File này định nghĩa cấu trúc package theo chuẩn OpenWRT build system. Nó khai báo tên package (`check_python`), version (`1.0.0-1`), quy trình copy source vào build directory, cách compile dùng `TARGET_CC` (cross-compiler của OpenWRT), và cài binary vào `/usr/bin/` của hệ thống đích sau khi install package.
+
+---
+
+## 7. Kết quả kiểm thử
+
+**Trường hợp 1: Có Python 3.9**
 
 ```
 Detected Python Version: Python 3.9.0
 ```
 
-File log được ghi tại `/tmp/python_ver.log` bên trong container:
+File `/tmp/python_ver.log` bên trong container:
 ```
 Detected Python Version: Python 3.9.0
 ```
 
-Trường hợp không có Python 3.9:
+**Trường hợp 2: Không có Python 3.9**
+
 ```
 Error: Python 3.9 not found
 ```
 
----
-
-## Git Integration
-
-Branch và tag theo yêu cầu:
-
-```bash
-# Branch chứa toàn bộ code
-git checkout feature/python-version-check
-
-# Tag release
-git tag v1.0-python-check
-```
-
-Repo được lưu tại:
-```
-https://github.com/username/python-version-checker
-```
+App thoát với exit code 1.
 
 ---
 
-## Ghi chú kỹ thuật
+## 8. Git Integration
 
-Trong quá trình thực hiện, `openwrt/sdk` image trên Docker Hub hiện tại không có sẵn toolchain mà cần chạy `setup.sh` để tải về từ internet. Do đó tầng builder sử dụng `ubuntu:22.04` + `gcc` để compile, đảm bảo quá trình build hoàn toàn offline và ổn định. Tầng test vẫn dùng `openwrt/rootfs:x86_64` chính thức để giả lập môi trường OpenWRT thật.
+Toàn bộ code được quản lý trên branch riêng và tag theo đúng yêu cầu:
+
+- Branch: `feature/python-version-check`
+- Tag: `v1.0-python-check`
+- Repo: `https://github.com/Hoanglam1703/Mock_prjMo`
+
+---
+
+## 9. Tổng kết
+
+| Hạng mục | Thực hiện |
+|---|---|
+| Docker environment với SDK/Toolchain | Ubuntu 22.04 + gcc, static compile, openwrt/rootfs để test |
+| C program hoạt động và ghi log | system() + popen(), ghi /tmp/python_ver.log, xử lý lỗi |
+| Đóng gói .ipk | Tạo đúng format OpenWRT ipk gồm control + data |
+| Git: branch, tag, documentation | Branch feature/python-version-check, tag v1.0-python-check |
+| Makefile đủ targets | make build / make package / make run / make clean |
