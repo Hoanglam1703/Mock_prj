@@ -9,14 +9,14 @@ build:
 	mkdir -p $(BIN_OUT)
 	docker build --target compile -t python-checker-compile .
 	docker run --rm -v $(PWD)/$(BIN_OUT):/output python-checker-compile \
-	    cp /src/check_python /output/check_python
+	    cp /check_python /output/check_python
 	@echo "Binary saved to $(BIN_OUT)/check_python"
 
 package:
 	mkdir -p $(BIN_OUT)/base
 	docker build --target builder -t python-checker-builder .
 	docker run --rm -v $(PWD)/$(BIN_OUT)/base:/output python-checker-builder \
-	    sh -c "cp /builder/bin/packages/x86_64/base/check_python_*.ipk /output/"
+	    sh -c "cp /tmp/check_python_*.ipk /output/"
 	@echo "IPK saved to $(BIN_OUT)/base/"
 
 run:
